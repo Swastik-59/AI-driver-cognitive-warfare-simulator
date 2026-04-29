@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import networkx as nx
 import numpy as np
@@ -31,7 +31,12 @@ class SimulationService:
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
         return (int(digest[:8], 16) + RANDOM_SEED) % (2**32)
 
-    def _build_graph(self, text: str) -> nx.Graph:
+    def _build_graph(
+        self,
+        text: str,
+        bot_ratio_override: Optional[float] = None,
+        influencer_strength: Optional[float] = None,
+    ) -> nx.Graph:
         seed = self._seed_from_text(text)
         rng = np.random.default_rng(seed)
         node_count = int(np.clip(len(text.split()) * 3 + 20, 30, 120))
@@ -41,8 +46,8 @@ class SimulationService:
         for node in graph.nodes:
             degree = graph.degree[node]
             centrality = degree / max(1, node_count - 1)
-            agent_type = self._assign_agent_type(rng.random(), centrality)
-            properties = self._assign_properties(agent_type, rng)
+            agent_type = self._assign_agent_type(rng.random(), centrality, bot_ratio_override=bot_ratio_override)
+            properties = self._assign_properties(agent_type, rng, influencer_strength=influencer_strength)
             graph.nodes[node].update(
                 {
                     "agent_type": properties.agent_type,
@@ -54,20 +59,34 @@ class SimulationService:
 
         return graph
 
-    def _assign_agent_type(self, roll: float, centrality: float) -> str:
+    def _assign_agent_type(self, roll: float, centrality: float, bot_ratio_override: Optional[float] = None) -> str:
+        bot_threshold = float(np.clip(bot_ratio_override, 0.0, 1.0)) if bot_ratio_override is not None else 0.18
         if centrality > 0.18 or roll > 0.82:
             return "influencer"
-        if roll < 0.18:
+        if roll < bot_threshold:
             return "bot"
         if roll < 0.36:
             return "skeptic"
         return "normal"
 
-    def _assign_properties(self, agent_type: str, rng: np.random.Generator) -> AgentProperties:
+    def _assign_properties(
+        self,
+        agent_type: str,
+        rng: np.random.Generator,
+        influencer_strength: Optional[float] = None,
+    ) -> AgentProperties:
         if agent_type == "bot":
             return AgentProperties(agent_type, susceptibility=0.85, sharing_probability=0.9, credibility=0.2)
         if agent_type == "influencer":
-            return AgentProperties(agent_type, susceptibility=0.7, sharing_probability=0.75, credibility=0.85)
+            strength = float(np.clip(influencer_strength, 0.0, 1.0)) if influencer_strength is not None else 0.7
+            boosted_sharing = float(np.clip(0.55 + 0.4 * strength, 0.4, 0.99))
+            boosted_credibility = float(np.clip(0.55 + 0.4 * strength, 0.4, 0.99))
+            return AgentProperties(
+                agent_type,
+                susceptibility=0.7,
+                sharing_probability=boosted_sharing,
+                credibility=boosted_credibility,
+            )
         if agent_type == "skeptic":
             return AgentProperties(agent_type, susceptibility=0.2, sharing_probability=0.15, credibility=0.95)
         return AgentProperties(
@@ -77,16 +96,17 @@ class SimulationService:
             credibility=float(rng.uniform(0.45, 0.75)),
         )
 
-    def _initial_sources(self, graph: nx.Graph) -> List[int]:
+    def _initial_sources(self, graph: nx.Graph, seed_nodes: Optional[int] = None) -> List[int]:
         ranked_nodes = sorted(graph.degree, key=lambda item: item[1], reverse=True)
-        sources = [node for node, _ in ranked_nodes[:3]]
+        source_count = int(np.clip(seed_nodes, 1, 50)) if seed_nodes is not None else 3
+        sources = [node for node, _ in ranked_nodes[:source_count]]
         if not sources:
             sources = [0]
         return sources
 
-    def _simulate_spread(self, graph: nx.Graph, steps: int) -> Tuple[Dict[int, int], List[int]]:
+    def _simulate_spread(self, graph: nx.Graph, steps: int, seed_nodes: Optional[int] = None) -> Tuple[Dict[int, int], List[int]]:
         exposure_steps: Dict[int, int] = {}
-        frontier = self._initial_sources(graph)
+        frontier = self._initial_sources(graph, seed_nodes=seed_nodes)
         active_frontier = list(frontier)
 
         for source in frontier:
@@ -113,10 +133,21 @@ class SimulationService:
 
         return exposure_steps, step_history
 
-    def simulate(self, text: str, steps: int) -> Dict[str, Any]:
+    def simulate(
+        self,
+        text: str,
+        steps: int,
+        bot_ratio_override: Optional[float] = None,
+        seed_nodes: Optional[int] = None,
+        influencer_strength: Optional[float] = None,
+    ) -> Dict[str, Any]:
         logger.info("Running simulation for steps=%s", steps)
-        graph = self._build_graph(text)
-        exposure_steps, step_history = self._simulate_spread(graph, steps)
+        graph = self._build_graph(
+            text,
+            bot_ratio_override=bot_ratio_override,
+            influencer_strength=influencer_strength,
+        )
+        exposure_steps, step_history = self._simulate_spread(graph, steps, seed_nodes=seed_nodes)
         propagation_metrics = calculate_propagation_metrics(graph, exposure_steps, step_history)
 
         agent_counts = {agent_type: 0 for agent_type in ["normal", "influencer", "bot", "skeptic"]}
@@ -145,5 +176,17 @@ class SimulationService:
 _simulation_service = SimulationService()
 
 
-def simulate_network(text: str, steps: int) -> Dict[str, Any]:
-    return _simulation_service.simulate(text=text, steps=steps)
+def simulate_network(
+    text: str,
+    steps: int,
+    bot_ratio_override: Optional[float] = None,
+    seed_nodes: Optional[int] = None,
+    influencer_strength: Optional[float] = None,
+) -> Dict[str, Any]:
+    return _simulation_service.simulate(
+        text=text,
+        steps=steps,
+        bot_ratio_override=bot_ratio_override,
+        seed_nodes=seed_nodes,
+        influencer_strength=influencer_strength,
+    )

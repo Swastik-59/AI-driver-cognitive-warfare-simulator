@@ -1,8 +1,8 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
-import { generateCounter, generateMisinformation, generateNeutral } from '@/lib/api'
+import { fetchTrendingNews, generateCounter, generateMisinformation, generateNeutral, type NewsItem } from '@/lib/api'
 import Loader from '@/components/Loader'
 import ResultCard from '@/components/ResultCard'
 import { Button } from '@/components/ui/button'
@@ -17,6 +17,19 @@ export default function GeneratePage() {
   const [generatedText, setGeneratedText] = useState('')
   const [generationType, setGenerationType] = useState<GenerationType>(null)
   const [error, setError] = useState<string>('')
+  const [trendingItems, setTrendingItems] = useState<NewsItem[]>([])
+
+  useEffect(() => {
+    const loadTrending = async () => {
+      try {
+        const items = await fetchTrendingNews()
+        setTrendingItems(items.slice(0, 5))
+      } catch {
+        setTrendingItems([])
+      }
+    }
+    void loadTrending()
+  }, [])
 
   const handleGenerate = async (type: GenerationType) => {
     if (!topic.trim()) {
@@ -69,6 +82,30 @@ export default function GeneratePage() {
             </div>
 
             {error ? <div className="rounded-2xl border border-red-500/20 bg-red-500/5 px-4 py-3 text-sm text-red-300">{error}</div> : null}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Trending topics</CardTitle>
+            <CardDescription>Click a headline to autofill the topic field.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {trendingItems.length > 0 ? (
+              trendingItems.map((item, index) => (
+                <button
+                  key={`${item.url}-${index}`}
+                  type="button"
+                  onClick={() => setTopic(item.title)}
+                  className="w-full rounded-xl border border-slate-700/60 bg-slate-900/50 px-4 py-3 text-left transition hover:border-cyan-400/40 hover:bg-slate-800/60"
+                >
+                  <p className="text-sm font-medium text-slate-100">{item.title}</p>
+                  <p className="mt-1 text-xs text-slate-400">{item.source}</p>
+                </button>
+              ))
+            ) : (
+              <p className="text-sm text-slate-400">No trending headlines available right now.</p>
+            )}
           </CardContent>
         </Card>
 

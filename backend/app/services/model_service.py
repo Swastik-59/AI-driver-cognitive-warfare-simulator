@@ -5,6 +5,7 @@ from threading import Lock
 from typing import Any, Dict, Optional, Sequence
 
 import json
+import os
 import joblib
 import numpy as np
 import torch
@@ -17,6 +18,7 @@ from app.core.logger import get_logger
 
 
 logger = get_logger(__name__)
+ALLOW_TORCHSCRIPT_FALLBACK = os.getenv("ALLOW_TORCHSCRIPT_FALLBACK", "false").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _short_exception_message(exc: Exception, max_len: int = 220) -> str:
@@ -274,6 +276,12 @@ class ModelService:
             logger.info("Using trained GNN state dict for inference")
             return trained_gnn_model
 
+        if not ALLOW_TORCHSCRIPT_FALLBACK:
+            logger.warning(
+                "State dict loading failed and TorchScript fallback is disabled; using trained fallback model"
+            )
+            return self._load_trained_fallback_model(skip_gnn_attempt=True)
+
         if not self.model_path.exists():
             logger.warning("TorchScript model missing at %s, using fallback model", self.model_path)
             return self._load_trained_fallback_model(skip_gnn_attempt=True)
@@ -289,11 +297,31 @@ class ModelService:
                 feature_template=self.feature_template,
             )
         except Exception as exc:
-            logger.warning(
+            logger.exception(
                 "Failed to load TorchScript model, using trained fallback model. reason=%s",
                 _short_exception_message(exc),
             )
             return self._load_trained_fallback_model(skip_gnn_attempt=True)
+
+    def _infer_in_channels_from_state_dict(self, state_dict: Dict[str, torch.Tensor]) -> Optional[int]:
+        candidate_keys = ("block1.conv.lin.weight", "block1.residual.weight")
+        for key in candidate_keys:
+            tensor = state_dict.get(key)
+            if torch.is_tensor(tensor) and tensor.ndim == 2:
+                return int(tensor.shape[1])
+        return None
+
+    def _feature_template_for_dim(self, target_dim: int) -> np.ndarray:
+        base = np.asarray(self.feature_template, dtype=np.float32).reshape(-1)
+        if target_dim <= 0:
+            return base.copy()
+        if base.shape[0] == target_dim:
+            return base.copy()
+        expanded = np.zeros((target_dim,), dtype=np.float32)
+        copy_width = min(base.shape[0], target_dim, len(self.feature_names))
+        if copy_width > 0:
+            expanded[:copy_width] = base[:copy_width]
+        return expanded
 
     def _load_trained_gnn_model(self) -> Any:
         if not MODEL_STATE_DICT_PATH.exists():
@@ -302,19 +330,58 @@ class ModelService:
 
         try:
             logger.info("Loading trained GNN state dict from %s", MODEL_STATE_DICT_PATH)
-            model = GraphGATClassifier(in_channels=self.feature_dim, hidden_channels=192, heads=8, dropout=0.4)
             state_dict = torch.load(str(MODEL_STATE_DICT_PATH), map_location=self.device)
+            inferred_in_channels = self._infer_in_channels_from_state_dict(state_dict) or self.feature_dim
+            if inferred_in_channels != self.feature_dim:
+                logger.warning(
+                    "Checkpoint input feature dim (%s) differs from configured dim (%s); adapting runtime loader",
+                    inferred_in_channels,
+                    self.feature_dim,
+                )
+
+            model = GraphGATClassifier(in_channels=inferred_in_channels, hidden_channels=192, heads=8, dropout=0.4)
             model.load_state_dict(state_dict)
             model.to(self.device)
             model.eval()
             return TrainedGNNDetectionModel(
                 model=model,
                 device=self.device,
-                feature_dim=self.feature_dim,
-                feature_template=self.feature_template,
+                feature_dim=inferred_in_channels,
+                feature_template=self._feature_template_for_dim(inferred_in_channels),
             )
+        except RuntimeError as exc:
+            logger.exception(
+                "Strict state dict load failed; attempting strict=False diagnostic load. reason=%s",
+                _short_exception_message(exc),
+            )
+            try:
+                state_dict = torch.load(str(MODEL_STATE_DICT_PATH), map_location=self.device)
+                inferred_in_channels = self._infer_in_channels_from_state_dict(state_dict) or self.feature_dim
+                model = GraphGATClassifier(in_channels=inferred_in_channels, hidden_channels=192, heads=8, dropout=0.4)
+                incompatibility = model.load_state_dict(state_dict, strict=False)
+                missing_keys = list(incompatibility.missing_keys)
+                unexpected_keys = list(incompatibility.unexpected_keys)
+                logger.warning(
+                    "Loaded GNN state dict with strict=False (diagnostic mode). missing_keys=%s unexpected_keys=%s",
+                    missing_keys,
+                    unexpected_keys,
+                )
+                model.to(self.device)
+                model.eval()
+                return TrainedGNNDetectionModel(
+                    model=model,
+                    device=self.device,
+                    feature_dim=inferred_in_channels,
+                    feature_template=self._feature_template_for_dim(inferred_in_channels),
+                )
+            except Exception as diag_exc:
+                logger.exception(
+                    "strict=False diagnostic load also failed for trained GNN state dict: %s",
+                    _short_exception_message(diag_exc),
+                )
+                return None
         except Exception as exc:
-            logger.warning("Failed to load trained GNN state dict: %s", _short_exception_message(exc))
+            logger.exception("Failed to load trained GNN state dict: %s", _short_exception_message(exc))
             return None
 
     def _load_trained_fallback_model(self, skip_gnn_attempt: bool = False) -> Any:

@@ -62,6 +62,13 @@ interface AnalyzeResponse {
   explanation: StructuredExplanationResponse;
 }
 
+export interface NewsItem {
+  title: string;
+  description: string;
+  source: string;
+  url: string;
+}
+
 async function fetchAPI<T>(endpoint: string, options?: RequestInit): Promise<T> {
   const url = `${API_BASE_URL}${endpoint}`
   const response = await fetch(url, {
@@ -110,10 +117,20 @@ export async function generateNeutral(topic: string): Promise<string> {
   return data.text
 }
 
-export async function simulate(text: string, steps: number = 10): Promise<SimulationResponse> {
+export interface SimulationOverrides {
+  bot_ratio_override?: number;
+  seed_nodes?: number;
+  influencer_strength?: number;
+}
+
+export async function simulate(
+  text: string,
+  steps: number = 10,
+  overrides?: SimulationOverrides
+): Promise<SimulationResponse> {
   return fetchAPI<SimulationResponse>('/simulate', {
     method: 'POST',
-    body: JSON.stringify({ text, steps }),
+    body: JSON.stringify({ text, steps, ...overrides }),
   })
 }
 
@@ -136,4 +153,19 @@ export async function analyze(topic: string, steps: number = 10): Promise<Analyz
     method: 'POST',
     body: JSON.stringify({ topic, steps }),
   })
+}
+
+export async function analyzeNews(title: string, description: string, steps: number = 10): Promise<AnalyzeResponse> {
+  return fetchAPI<AnalyzeResponse>('/analyze/news', {
+    method: 'POST',
+    body: JSON.stringify({ title, description, steps }),
+  })
+}
+
+export async function fetchTrendingNews(): Promise<NewsItem[]> {
+  return fetchAPI<NewsItem[]>('/news/trending')
+}
+
+export async function fetchNewsByTopic(topic: string): Promise<NewsItem[]> {
+  return fetchAPI<NewsItem[]>(`/news/search?topic=${encodeURIComponent(topic)}`)
 }

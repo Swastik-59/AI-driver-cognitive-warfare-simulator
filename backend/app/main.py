@@ -8,6 +8,7 @@ from app.core.logger import configure_logging, get_logger
 from app.routes.analyze import router as analyze_router
 from app.routes.explain import router as explain_router
 from app.routes.generate import router as generate_router
+from app.routes.news import router as news_router
 from app.routes.predict import router as predict_router
 from app.routes.simulate import router as simulate_router
 from app.services.model_service import get_model_service
@@ -41,6 +42,7 @@ async def health_check() -> dict:
 
 
 app.include_router(generate_router)
+app.include_router(news_router)
 app.include_router(simulate_router)
 app.include_router(predict_router)
 app.include_router(explain_router)

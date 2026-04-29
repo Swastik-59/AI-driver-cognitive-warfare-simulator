@@ -1,8 +1,11 @@
 from pathlib import Path
 import os
 
+from dotenv import load_dotenv
+
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
+load_dotenv(BACKEND_DIR / ".env")
 PROJECT_ROOT = BACKEND_DIR.parent
 AI_OUTPUTS_DIR = PROJECT_ROOT / "AI" / "outputs"
 MODEL_DIR = BACKEND_DIR / "model"
@@ -14,7 +17,7 @@ BACKEND_MODEL_PATH = MODEL_DIR / "model.pkl"
 BACKEND_MODEL_METADATA_PATH = MODEL_DIR / "model_metadata.json"
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
-OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3:8b-instruct-q4_0")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3:8b")
 
 SIMULATION_STEPS = 10
 ALPHA = 0.7

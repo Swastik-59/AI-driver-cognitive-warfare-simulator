@@ -1,189 +1,290 @@
 # AI-Driven Cognitive Warfare Simulator (ACWS)
 
-ACWS is a full-stack AI project that simulates how misinformation can spread in a social network, predicts whether that spread looks suspicious, and explains why the model made that decision.
+Full-stack misinformation analysis platform that combines narrative generation, propagation simulation, model-based detection, and explainable AI reporting.
 
-It includes:
-- A training pipeline for graph-based misinformation detection
-- A FastAPI backend for generation, simulation, prediction, and explanation
-- A Next.js frontend for interactive analysis and visualization
+## Overview
 
----
+Misinformation response tooling often separates content generation, diffusion analysis, and model explainability into different systems. ACWS integrates these stages into a single workflow:
+- Generate or ingest narrative content
+- Simulate how it propagates through a social graph
+- Classify risk using trained artifacts
+- Explain why the system produced that classification
 
-## 1. Project Overview
+This matters in real-world moderation, fact-checking triage, and policy analysis where decisions must be both fast and auditable. ACWS differs from typical text-only classifiers by modeling propagation behavior explicitly (velocity, network structure, bot participation, cascade depth) and coupling output with SHAP-driven explanations.
 
-### What problem does this solve?
-Misinformation can spread very fast online. People often share content before checking whether it is true. By the time fact-checking arrives, the damage may already be done.
+## System Capabilities
 
-### Why does misinformation matter?
-Misinformation can:
-- Influence elections
-- Create panic during health crises
-- Damage trust in institutions
-- Polarize communities through repeated false narratives
+### Generation
+- Generates misinformation-style narratives from a topic (`/generate/misinformation`)
+- Generates counter-narratives (`/generate/counter`)
+- Generates neutral reports (`/generate/neutral`)
+- Supports local fallback generation when Ollama is unavailable (configurable)
 
-### What does ACWS do end-to-end?
-ACWS lets a user enter a topic, then:
-- Generates a narrative (using a local LLM)
-- Simulates how that narrative spreads through a network
-- Extracts measurable spread features
-- Classifies risk using a graph-based model pipeline
-- Explains the decision using SHAP-based explainability
-- Visualizes everything in a clean frontend report
+### Simulation
+- Simulates spread on a synthetic network generated from input text
+- Computes propagation metrics: reach, depth, velocity, echo chamber density, per-step spread
+- Supports runtime control overrides:
+  - `bot_ratio_override`
+  - `seed_nodes`
+  - `influencer_strength`
 
-Think of it like a “flight simulator” for information spread: you can test scenarios safely and inspect what drives risk.
+### Detection
+- Predicts misinformation risk from feature vector `[velocity, bot_ratio, echo_density, depth]`
+- Loads threshold from model metadata (`metrics.json`) when available
+- Returns prediction, confidence, and threshold used
 
----
+### Explainability
+- Computes SHAP attributions over runtime feature vector
+- Produces ranked feature importance for `/explain`
+- Generates structured explanation for `/analyze` and `/analyze/news`:
+  - summary
+  - reasoning lines
+  - risk level
+  - top drivers
+  - recommendation
 
-## 2. System Flow (Very Important)
+### Visualization
+- Next.js UI pages for generation, simulation, analysis, and real-time news triage
+- Animated graph visualization (`three.js`) driven by graph statistics and propagation metrics
+- Live simulation control panel with debounced updates
 
-### High-level flow
+## End-to-End Workflow
 
-```text
-User Topic
-   |
-   v
-Narrative Generation (Ollama)
-   |
-   v
-Propagation Simulation (Agent-Based Network)
-   |
-   v
-Feature Extraction (velocity, bot ratio, echo density, depth)
-   |
-   v
-Detection Model (GNN artifacts + backend inference)
-   |
-   v
-SHAP Attribution + Explanation Engine
-   |
-   v
-Frontend Report + 3D Network Visualization
-```
+1. **Input Acquisition**
+   - User enters topic (`/generate`, `/analyze`) or selects a live headline (`/news-analyst`)
+2. **Narrative Construction**
+   - Backend generates text via Ollama (`llm_service`) or local fallback text policy
+3. **Graph Simulation**
+   - `simulation_service` builds a graph from text length and seeded randomness
+   - Assigns agent roles (`normal`, `influencer`, `bot`, `skeptic`)
+   - Simulates multi-step exposure spread
+4. **Metric Extraction**
+   - `propagation_service` computes:
+     - `reach`
+     - `depth`
+     - `velocity`
+     - `velocity_by_step`
+     - `echo_chamber_density`
+   - Graph stats include node/edge counts and agent ratios
+5. **Feature Transformation**
+   - `feature_utils.metrics_to_feature_vector` maps to `[velocity, bot_ratio, echo_density, depth]`
+6. **Inference**
+   - `model_service` predicts class probability and applies threshold
+7. **Attribution + Narrative Explanation**
+   - `xai_service` computes SHAP values
+   - `explanation_engine` produces human-readable rationale and risk
+8. **Frontend Reporting**
+   - UI displays label, confidence, metrics, XAI drivers, and recommendation
 
-### API-oriented flow
+## Architecture
 
-```text
-Frontend /analyze page
-   -> POST /analyze
-      -> generate_misinformation(topic)
-      -> simulate_network(text, steps)
-      -> metrics_to_feature_vector(...)
-      -> model_service.predict(features)
-      -> get_shap_attributions(features)
-      -> generate_explanation(...)
-   <- structured response (prediction, confidence, risk, drivers, recommendation)
-```
-
----
-
-## 3. Core Concepts (Beginner Friendly)
-
-### 3.1 What is a Graph Neural Network (GNN)?
-A graph is a set of nodes and links.
-- Nodes = people or posts
-- Links = interactions, shares, or relationships
-
-A GNN learns patterns from these connections, not just from text alone.
-
-Analogy:
-- A normal model reads one message.
-- A GNN reads the message and also who shared it, how quickly it spread, and which clusters repeated it.
-
-### 3.2 What is propagation?
-Propagation means “how information spreads over time.”
-
-Example:
-- One account posts a claim
-- A few influencers share it
-- Bot-like accounts amplify it
-- Closed groups keep repeating it
-
-ACWS simulates this spread and measures it.
-
-### 3.3 What is SHAP?
-SHAP tells us which input features pushed the model decision most.
-
-In plain language:
-- “These factors had the biggest impact on the model saying this looks risky.”
-
-### 3.4 What is XAI?
-XAI means Explainable AI.
-
-Why we need it:
-- Without explanation, a model is a black box
-- In sensitive domains, decisions must be understandable and auditable
-
-### 3.5 What is Ollama?
-Ollama runs large language models locally on your machine.
-
-In this project, Ollama is used to generate narratives for simulation. If Ollama is unavailable, backend fallback text generation can still work (depending on config).
-
----
-
-## 4. Architecture
-
-### Frontend (Next.js)
-Purpose:
-- Collect user inputs (topic, text, simulation steps)
-- Trigger backend APIs
-- Display generated narrative, risk score, reasoning, SHAP drivers, and graph view
-
-Main pages:
-- Home
-- Generate
-- Simulate
-- Analyze
+### Frontend (Next.js 14 + TypeScript)
+- Responsibilities:
+  - user input capture
+  - API orchestration via `frontend/lib/api.ts`
+  - visualization and analyst-focused reporting
+- Primary pages:
+  - `/` home overview
+  - `/generate`
+  - `/simulate`
+  - `/analyze`
+  - `/news-analyst`
 
 ### Backend (FastAPI)
-Purpose:
-- Expose clean APIs
-- Orchestrate end-to-end analysis pipeline
-- Serve model inference and explanation results
+- Responsibilities:
+  - exposes REST endpoints
+  - orchestrates generation/simulation/prediction/explanation
+  - loads inference artifacts at startup
+  - handles news ingestion normalization
+- Startup:
+  - `backend/run.py` launches Uvicorn
+  - `backend/app/main.py` wires routers and model service preload
 
-Key modules:
-- llm_service: narrative generation through Ollama (+ local fallback)
-- simulation_service: agent-based graph simulation and spread dynamics
-- model_service: loads trained artifacts and performs prediction with threshold
-- xai_service: SHAP attributions for feature importance
-- explanation_engine: converts metrics + SHAP values into human-readable rationale
+### AI/ML Pipeline (Offline Training + Online Inference)
+- Offline (`AI/main.py`):
+  - dataset discovery
+  - loading FakeNewsNet/LIAR/PHEME data
+  - preprocessing
+  - graph construction
+  - feature construction
+  - GAT training/evaluation/export
+- Online (`backend/app/services/model_service.py`):
+  - consumes exported artifacts (`AI/outputs/*`)
+  - predicts from compact runtime features
 
-### ML pipeline (offline training + online inference)
-- Training pipeline creates graph features and model artifacts in AI/outputs
-- Backend loads those artifacts at startup
-- Online inference uses extracted tabular features from simulated propagation
+## Core Concepts
 
-### Architecture diagram
+### Graph Neural Networks (GNNs)
+A GNN learns from both node content and connectivity. In ACWS, graph signals encode who interacts with whom and how information cascades through structure. The model architecture is a residual multi-block Graph Attention Network (`GraphGATClassifier`).
+
+### Propagation Modeling
+Propagation is simulated as iterative exposure spread over a synthetic social graph. Each step activates neighbors based on susceptibility and credibility-weighted sharing probability.
+
+### Feature Engineering
+Runtime detection uses four features:
+- `velocity`: average new exposures per step
+- `bot_ratio`: share of bot-type agents in simulated graph
+- `echo_density`: fraction of intra-community edges
+- `depth`: cascade depth (max propagation step)
+
+These features represent spread dynamics rather than text semantics alone.
+
+### SHAP / Explainable AI
+SHAP estimates per-feature contribution to model output. ACWS uses these values to:
+- rank influential features
+- infer contribution direction (toward misinformation vs organic spread)
+- generate structured analyst-facing explanations
+
+## Backend Design
+
+### Service Layer
+- `llm_service.py`
+  - Sends prompts to Ollama (`OLLAMA_URL`)
+  - Provides typed failure handling and local fallback text mode
+- `simulation_service.py`
+  - Builds graph
+  - assigns agent properties
+  - runs spread simulation
+  - supports optional runtime override knobs
+- `model_service.py`
+  - Loads model artifacts
+  - performs inference
+  - resolves threshold and confidence
+- `xai_service.py`
+  - Builds SHAP explainer with background matrix
+  - returns feature ranking and raw attribution payload
+- `explanation_engine.py`
+  - Merges metrics + SHAP into summary, reasoning, risk tier, key drivers, recommendation
+- `news_service.py`
+  - Fetches NewsAPI/GDELT data
+  - normalizes articles to `{title, description, source, url}`
+  - provides mock fallback when external sources fail
+
+### API Endpoints and Purpose
+- `POST /generate/misinformation`: generate misinformation-style text
+- `POST /generate/counter`: generate corrective narrative
+- `POST /generate/neutral`: generate neutral report
+- `POST /simulate`: simulate spread and return graph/propagation metrics
+- `POST /predict`: classify feature vector
+- `POST /explain`: return ranked SHAP feature importance
+- `POST /analyze`: topic -> generated text -> simulation -> detection -> explanation
+- `POST /analyze/news`: selected headline context -> full analysis pipeline
+- `GET /news/trending`: fetch normalized trending news list
+- `GET /news/search`: fetch normalized news by topic
+
+## Frontend Design
+
+### Pages
+- `frontend/app/page.tsx`
+  - home landing with capability summary
+- `frontend/app/generate/page.tsx`
+  - topic input + narrative generation actions
+  - trending topic click-to-fill support
+- `frontend/app/simulate/page.tsx`
+  - text-based simulation
+  - slider controls for steps, bot ratio, initial seeds, influence strength
+  - 300ms debounced live updates after initial run
+- `frontend/app/analyze/page.tsx`
+  - full end-to-end analysis report with graph, metrics, confidence, explanation
+- `frontend/app/news-analyst/page.tsx`
+  - title-only trending list
+  - selected news analysis
+  - XAI reasoning and feature drivers presentation
+
+### Key Components
+- `GraphVisualization.tsx`
+  - animated 3D network rendering with propagation-driven activation behavior
+- `ResultCard.tsx`
+  - compact metric and section card abstraction
+- `Navbar.tsx`
+  - primary navigation across analysis flows
+
+## Data and Features
+
+### Training Data Sources
+- FakeNewsNet-style files
+- LIAR benchmark TSV splits
+- PHEME-style rumor CSV candidates
+
+### Preprocessing and Graph Construction
+- Required canonical columns: `id`, `parent_id`, `text`, `label`, `timestamp`
+- Text normalization removes URLs/punctuation and standardizes casing
+- Graph contains:
+  - news nodes
+  - user nodes
+  - user-news edges
+  - user-user edges
+  - parent-child conversational edges
+
+### Feature Sets
+- **Node features (training):**
+  - text embeddings (hashing/transformer/sentence-transformer)
+  - structural features (degree, centrality, clustering, propagation depth)
+  - temporal features
+  - bot probability
+  - optional compressed user feature vectors
+- **Backend runtime features (inference):**
+  - velocity
+  - bot ratio
+  - echo density
+  - depth
+
+## Model and Inference
+
+### Model
+- Architecture: residual Graph Attention classifier (`GraphGATClassifier`)
+- Trained offline via `AI/src/gnn_pipeline/train.py`
+- Artifacts exported to `AI/outputs`:
+  - `model_state_dict.pt`
+  - `model_torchscript.pt`
+  - `processed_graph.pt`
+  - `metrics.json`
+
+### Inference Path
+- Runtime vector is built from simulation metrics
+- Probability is produced by loaded model path
+- Binary label uses `probability > threshold_used`
+
+### Threshold Logic
+- Threshold is read from `metrics.json` if available
+- Fallback defaults are applied when metadata is unavailable
+
+### Output Interpretation
+- `prediction=1`: misinformation-like propagation behavior
+- `prediction=0`: comparatively organic spread behavior
+- `confidence`: max(probability, 1-probability)
+
+## Explainability
+
+### SHAP Integration
+- `xai_service` creates a SHAP explainer around `predict_positive_probabilities`
+- Returns both:
+  - ranked absolute feature importance (`/explain`)
+  - raw per-feature SHAP values for structured reports
+
+### Explanation Synthesis
+- `explanation_engine` combines:
+  - SHAP ranking
+  - propagation thresholds
+  - model confidence
+- Produces:
+  - summary text
+  - reasoning bullets
+  - risk level (`low|medium|high`)
+  - top feature drivers with directional impact
+  - recommendation
+
+### Frontend Presentation
+- Analyze pages display:
+  - confidence and risk band
+  - reasoning list
+  - top feature drivers and importance
+  - recommendation text
+
+## Folder Structure
 
 ```text
-                +-----------------------------+
-                |          Frontend           |
-                |   Next.js + TypeScript UI   |
-                +-------------+---------------+
-                              |
-                              | HTTP
-                              v
-                +-------------+---------------+
-                |        FastAPI Backend      |
-                | /generate /simulate /predict|
-                | /explain /analyze           |
-                +------+------+------+--------+
-                       |      |      |
-                       |      |      +--> XAI (SHAP)
-                       |      +----------> Model Service
-                       +-----------------> LLM + Simulation
-
-Offline Training (AI/main.py) --> AI/outputs/*.pt, metrics.json
-                                --> backend/model/model.pkl (surrogate)
-```
-
----
-
-## 5. Folder Structure
-
-Project root contains three main working areas and one output area:
-
-```text
-aiot/
+AI-driver-cognitive-warfare-simulator/
 ├── AI/
 │   ├── main.py
 │   ├── requirements.txt
@@ -191,411 +292,126 @@ aiot/
 │   ├── outputs/
 │   └── src/gnn_pipeline/
 ├── backend/
-│   ├── app/
+│   ├── run.py
 │   ├── requirements.txt
-│   └── run.py
+│   ├── .env
+│   └── app/
+│       ├── main.py
+│       ├── core/
+│       ├── routes/
+│       ├── schemas/
+│       └── services/
 ├── frontend/
+│   ├── package.json
 │   ├── app/
 │   ├── components/
 │   ├── lib/
-│   └── package.json
+│   └── styles/
 └── README.md
 ```
 
-### AI/
-- Purpose: data processing, graph construction, feature engineering, model training/evaluation
-- Important files:
-  - AI/main.py: orchestrates end-to-end training pipeline
-  - AI/src/gnn_pipeline/discovery.py: discovers datasets automatically
-  - AI/src/gnn_pipeline/loaders.py: loads FakeNewsNet, LIAR, and PHEME-style data
-  - AI/src/gnn_pipeline/preprocessing.py: cleans and standardizes text/table data
-  - AI/src/gnn_pipeline/graph_builder.py: builds graph nodes and edges
-  - AI/src/gnn_pipeline/feature_engineering.py: builds text + structural + temporal features
-  - AI/src/gnn_pipeline/model.py: GraphGATClassifier architecture
-  - AI/src/gnn_pipeline/train.py: training loop, threshold search, metrics, artifact export
+## Setup Instructions
 
-### backend/
-- Purpose: production API server and runtime inference engine
-- Important files:
-  - backend/run.py: starts Uvicorn server
-  - backend/app/main.py: FastAPI app initialization and route wiring
-  - backend/app/routes/: API route handlers
-  - backend/app/services/llm_service.py: Ollama generation
-  - backend/app/services/simulation_service.py: network spread simulation
-  - backend/app/services/model_service.py: model loading + prediction logic
-  - backend/app/services/xai_service.py: SHAP explainer
-  - backend/app/services/explanation_engine.py: turns SHAP + metrics into readable analysis
-
-### frontend/
-- Purpose: interactive user interface and visual report
-- Important files:
-  - frontend/app/generate/page.tsx: generate narrative variants
-  - frontend/app/simulate/page.tsx: run simulation and inspect metrics
-  - frontend/app/analyze/page.tsx: full analysis workflow and report view
-  - frontend/components/GraphVisualization.tsx: 3D propagation visualization
-  - frontend/lib/api.ts: typed API client
-
-### outputs/ (AI/outputs)
-- Purpose: trained artifacts and model metadata produced by AI pipeline
-- Important artifacts:
-  - model_state_dict.pt
-  - model_torchscript.pt
-  - processed_graph.pt
-  - metrics.json
-  - dataset_registry.json
-
----
-
-## 6. Model Training
-
-### Dataset sources used by the training pipeline
-The pipeline discovers and combines multiple misinformation-related datasets from AI/dataset/archive* directories:
-- FakeNewsNet-style content and user interaction files
-- LIAR benchmark splits (train/valid/test TSV)
-- PHEME-style rumor CSV candidates
-
-### Preprocessing
-- Cleans text (lowercase, URL removal, punctuation cleanup)
-- Normalizes required columns (id, parent_id, text, label, timestamp)
-- Removes duplicates and empty rows
-
-### Graph creation
-Graph builder creates:
-- News nodes
-- User nodes
-- User-news edges
-- User-user edges
-- Parent-child edges for conversation structure
-
-### Feature engineering
-Node feature vectors combine:
-- Text embeddings (sentence-transformer/transformer/hashing)
-- Structural signals (degree, centrality, clustering, propagation depth)
-- Time features
-- Bot probability heuristic
-- Optional compressed user features from sparse matrices
-
-The backend tabular features used for runtime detection are:
-- velocity
-- bot_ratio
-- echo_density
-- depth
-
-### Training and evaluation
-- Model: GraphGATClassifier (residual multi-block GAT)
-- Split: train/val/test with stratification when possible
-- Threshold selection: optimized on validation data (objective: F1 or recall)
-- Exports: state dict, TorchScript, metrics JSON, backend surrogate model
-
-### Evaluation metrics explained
-- Accuracy: how often predictions are correct overall
-- Precision: among predicted misinformation cases, how many are truly misinformation
-- Recall: among actual misinformation cases, how many were caught
-- F1-score: balance between precision and recall
-
-Current saved test metrics in AI/outputs/metrics.json:
-- Accuracy: 0.9071
-- Precision: 0.7840
-- Recall: 0.9462
-- F1: 0.8575
-- Threshold used: 0.12
-
----
-
-## 7. How Inference Works
-
-### Model loading strategy
-At backend startup, ModelService tries in this order:
-- AI/outputs/model_state_dict.pt (trained GNN state dict)
-- AI/outputs/model_torchscript.pt (TorchScript model)
-- backend/model/model.pkl (surrogate model)
-- final emergency fallback dummy model
-
-### Threshold usage
-- Threshold is loaded from AI/outputs/metrics.json when available
-- If missing, defaults to 0.5
-- Prediction is binary using probability > threshold
-
-### Prediction flow
-1. Simulation outputs graph stats + propagation metrics
-2. Feature vector is created as [velocity, bot_ratio, echo_density, depth]
-3. Model predicts probability of misinformation class
-4. System returns prediction, confidence, and threshold_used
-
----
-
-## 8. XAI Explanation
-
-### How SHAP works conceptually
-SHAP estimates each feature’s contribution to the final prediction.
-
-Simple view:
-- Start from a baseline expectation
-- Add feature influence one by one
-- Measure how much each feature pushed prediction up or down
-
-### How ACWS converts SHAP into human explanation
-The pipeline:
-- Gets SHAP values for the 4 backend features
-- Ranks them by absolute impact
-- Builds top drivers with:
-  - label
-  - short explanation sentence
-  - normalized score
-  - direction (toward misinformation or organic spread)
-- Combines this with propagation thresholds to produce:
-  - summary
-  - risk_level (low/medium/high)
-  - reasoning bullets
-  - recommendation
-
----
-
-## 9. Setup Guide (Very Clear)
-
-## Prerequisites
-- Python 3.10+ recommended
+### Prerequisites
+- Python 3.10+
 - Node.js 18+ and npm
-- Ollama installed locally
+- Ollama (for LLM-backed generation)
 
-### Step 1: Clone repo
-```bash
-git clone https://github.com/Swastik-59/AI-driver-cognitive-warfare-simulator.git
-cd aiot
-```
-
-If you already have this project locally, you can directly run:
-```bash
-cd /home/user/dev/aiot
-```
-
-### Step 2: Create virtual environment
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-```
-
-### Step 3: Install Python dependencies
-Backend dependencies:
-```bash
-pip install -r backend/requirements.txt
-```
-
-Training dependencies:
-```bash
-pip install -r AI/requirements.txt
-```
-
-If needed for your environment, install PyTorch and PyTorch Geometric following official instructions for your OS/CUDA version.
-
-### Step 4: Run backend
+### 1) Backend Setup
 ```bash
 cd backend
+python -m venv .venv
+# Windows PowerShell:
+.venv\Scripts\Activate.ps1
+# macOS/Linux:
+# source .venv/bin/activate
+
+pip install -r requirements.txt
 python run.py
 ```
-Backend default URL: http://localhost:8000
 
-Optional: run/rebuild training artifacts first
-```bash
-cd AI
-python main.py --dataset-root ./dataset --output-dir ./outputs
-```
+Backend runs at `http://localhost:8000`.
 
-### Step 5: Run frontend
-Open a new terminal:
+### 2) Frontend Setup
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
-Frontend default URL: http://localhost:3000
 
-### Step 6: Start Ollama
-In another terminal:
+Frontend runs at `http://localhost:3000`.
+
+### 3) AI Pipeline Setup (Training/Artifact Regeneration)
 ```bash
-ollama serve
-ollama pull llama3:8b-instruct-q4_0
+cd AI
+pip install -r requirements.txt
+python main.py --dataset-root ./dataset --output-dir ./outputs
 ```
 
-Optional frontend env file:
-- Create frontend/.env.local with:
-```bash
-NEXT_PUBLIC_API_URL=http://localhost:8000
-```
+### Environment Variables
+- Backend (`backend/.env`)
+  - `OLLAMA_MODEL` (optional)
+  - `ALLOW_LLM_FALLBACK` (optional)
+  - `NEWS_API_KEY` (required for NewsAPI usage)
+- Frontend (`frontend/.env.local`, optional)
+  - `NEXT_PUBLIC_API_URL=http://localhost:8000`
 
----
+## Usage Guide
 
-## 10. How To Use
+### Run the System
+1. Start backend
+2. Start frontend
+3. Open frontend in browser
 
-### Option A: Through frontend UI
-1. Open http://localhost:3000
-2. Use Generate page to create narrative variants
-3. Use Simulate page to test propagation on custom text
-4. Use Analyze page for full pipeline report
+### Primary Workflows
+- **Generate**
+  - Provide topic
+  - choose narrative mode
+  - inspect generated text
+- **Simulate**
+  - Provide narrative text
+  - tune controls (`steps`, `bot ratio`, `initial seeds`, `influence strength`)
+  - inspect graph and propagation metrics
+- **Analyze**
+  - Provide topic
+  - run full pipeline report
+  - review classification + XAI
+- **News Analyst**
+  - load trending headlines
+  - select title
+  - run contextual analysis using title + description payload
 
-### Option B: Through backend API
-Health check:
+### Example API Calls
 ```bash
 curl http://127.0.0.1:8000/
 ```
 
-Generate misinformation:
-```bash
-curl -X POST http://127.0.0.1:8000/generate/misinformation \
-  -H "Content-Type: application/json" \
-  -d '{"topic":"election misinformation"}'
-```
-
-Simulate:
 ```bash
 curl -X POST http://127.0.0.1:8000/simulate \
   -H "Content-Type: application/json" \
-  -d '{"text":"sample narrative text","steps":10}'
+  -d "{\"text\":\"sample narrative\",\"steps\":10,\"bot_ratio_override\":0.25,\"seed_nodes\":5,\"influencer_strength\":0.8}"
 ```
 
-Analyze end-to-end:
 ```bash
-curl -X POST http://127.0.0.1:8000/analyze \
-  -H "Content-Type: application/json" \
-  -d '{"topic":"public health rumor","steps":10}'
+curl -X GET "http://127.0.0.1:8000/news/trending"
 ```
 
----
+## Limitations
 
-## 11. Sample Output
+- Propagation is simulated, not learned from live platform event streams
+- Runtime detector uses a compact engineered feature vector (4 features), which limits representational richness at inference time
+- SHAP explanations depend on background data assumptions and are approximate
+- News ingestion reliability depends on external API availability and key configuration
+- LLM generation quality and style vary with local model and runtime conditions
 
-### Sample input
-```json
-{
-  "topic": "public health rumor",
-  "steps": 10
-}
-```
+## Future Improvements
 
-### Sample analyze output shape
-```json
-{
-  "generated_text": "...",
-  "metrics": {
-    "graph_stats": {
-      "nodes": 78,
-      "edges": 146,
-      "density": 0.0486,
-      "average_degree": 3.7436,
-      "agent_counts": {
-        "normal": 48,
-        "influencer": 12,
-        "bot": 14,
-        "skeptic": 4
-      },
-      "bot_ratio": 0.1795,
-      "influencer_ratio": 0.1538,
-      "skeptic_ratio": 0.0513
-    },
-    "propagation_metrics": {
-      "reach": 52,
-      "depth": 6,
-      "velocity": 4.8,
-      "velocity_by_step": [3, 8, 7, 9, 6, 4, 2],
-      "echo_chamber_density": 0.4712
-    },
-    "features": [4.8, 0.1795, 0.4712, 6.0]
-  },
-  "prediction": 1,
-  "confidence": 0.89,
-  "threshold_used": 0.12,
-  "explanation": {
-    "summary": "This content shows strong indicators of misinformation propagation.",
-    "risk_level": "high",
-    "reasoning": [
-      "High propagation velocity suggests rapid viral spread.",
-      "High echo chamber density suggests information is circulating within closed communities."
-    ],
-    "key_drivers": [
-      {
-        "label": "Echo chamber density",
-        "score": 0.42,
-        "direction": "toward misinformation",
-        "explanation": "Echo chamber density contributed most to the classification by pushing the model toward misinformation."
-      }
-    ],
-    "recommendation": "Content should be verified before sharing."
-  }
-}
-```
+- Add stream-based ingestion connectors for real social/news event timelines
+- Introduce temporal/heterogeneous GNN variants for richer interaction modeling
+- Add persistent experiment tracking and model version registry
+- Implement calibration and uncertainty reporting for risk probabilities
+- Expand multilingual pipeline support across preprocessing, generation, and evaluation
 
----
+## Conclusion
 
-## 12. Design Decisions
-
-### Why use a GNN?
-Because misinformation behavior is relational. The same text can look very different depending on who spreads it and how.
-
-### Why use SHAP?
-To make predictions transparent and reviewable. Analysts need reasons, not only labels.
-
-### Why include simulation?
-Real-world diffusion data is hard to collect in controlled settings. Simulation allows safe experimentation with spread dynamics and what-if scenarios.
-
-### Why keep backend surrogate logic?
-It improves robustness when full graph inference artifacts are not available and supports reliable API operation.
-
----
-
-## 13. Limitations
-
-- The simulation is simplified and does not fully represent all real social platform behaviors.
-- The system does not ingest live social media streams in real time.
-- Inference at backend level currently uses compact engineered features for speed and reliability.
-- LLM-generated narratives can vary by model and prompt behavior.
-- Explainability is approximate and depends on background assumptions used by SHAP.
-
----
-
-## 14. Future Work
-
-- Integrate real social graph streams and temporal event pipelines
-- Upgrade to richer heterogeneous/dynamic GNN variants
-- Add live monitoring dashboards and alerting
-- Add stronger calibration and uncertainty estimation
-- Expand multilingual misinformation handling
-
----
-
-## 15. Viva Prep: Common Questions & Answers
-
-### Q1: Why GNN instead of only text classification?
-A: Misinformation is often identified by spread patterns and network structure, not only wording. GNN captures relationship signals directly.
-
-### Q2: Why SHAP for explainability?
-A: SHAP gives feature-level contribution values. This makes decisions interpretable and easier to justify to reviewers.
-
-### Q3: Why threshold tuning?
-A: Default threshold 0.5 is not always optimal. Tuning threshold on validation data improves trade-offs, especially when recall is critical.
-
-### Q4: What is precision vs recall?
-A:
-- Precision = out of flagged items, how many were truly misinformation
-- Recall = out of true misinformation items, how many were successfully flagged
-
-### Q5: Why is recall important in this project?
-A: Missing dangerous misinformation can be costly. High recall helps catch more risky cases, then human review can handle false positives.
-
-### Q6: What role does Ollama play?
-A: It provides local LLM generation for scenario narratives. This keeps experimentation local and reproducible.
-
-### Q7: Is this system production-ready for national-scale monitoring?
-A: Not yet. It is a strong research/prototype platform with modular architecture, but needs real-time ingestion, stronger validation, and operational hardening for large-scale deployment.
-
----
-
-## Quick Recap
-
-ACWS is a complete educational and engineering stack for misinformation analysis:
-- Generate narrative
-- Simulate propagation
-- Detect risk
-- Explain why
-- Visualize results
-
-This makes it useful for learning, demos, experimentation, and research-oriented system design discussions.
+ACWS implements a complete, modular pipeline for misinformation scenario analysis: narrative generation or ingestion, propagation simulation, model-based risk detection, and explainable reporting. The system is structured for experimentation and analyst workflows, with clear separation between offline model development and online inference orchestration.

@@ -9,6 +9,7 @@ const links = [
   { href: '/generate', label: 'Generate' },
   { href: '/simulate', label: 'Simulate' },
   { href: '/analyze', label: 'Analyze' },
+  { href: '/news-analyst', label: 'News Analyst' },
 ]
 
 export default function Navbar() {
